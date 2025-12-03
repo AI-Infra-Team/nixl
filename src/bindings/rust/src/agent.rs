@@ -697,7 +697,7 @@ impl Agent {
         tracing::trace!(remote_agent = %remote_name, "Fetching remote metadata from etcd");
 
         let c_remote_name = CString::new(remote_name)?;
-        let inner_guard = self.inner.write().unwrap();
+        let mut inner_guard = self.inner.write().unwrap();
 
         let status = unsafe {
             bindings::nixl_capi_fetch_remote_md(
@@ -709,9 +709,7 @@ impl Agent {
 
         match status {
             NIXL_CAPI_SUCCESS => {
-                self.inner
-                    .write()
-                    .unwrap()
+                inner_guard
                     .remotes
                     .insert(remote_name.to_string());
                 tracing::trace!(remote_agent = %remote_name, "Successfully fetched remote metadata from etcd");
