@@ -22,9 +22,11 @@
 #include "agent_data.h"
 #include "common/nixl_log.h"
 #if HAVE_ETCD
+#include <atomic>
 #include <etcd/SyncClient.hpp>
 #include <etcd/Watcher.hpp>
 #include <future>
+#include <memory>
 #endif // HAVE_ETCD
 #include <absl/strings/str_format.h>
 #include <poll.h>
@@ -288,6 +290,15 @@ public:
     nixl_status_t fetchMetadataFromEtcd(const std::string& agent_name,
                                         const std::string& metadata_type,
                                         nixl_blob_t& metadata) {
+        int64_t unused_mod_rev = 0;
+        return fetchMetadataFromEtcd(agent_name, metadata_type, metadata, unused_mod_rev);
+    }
+
+    // Fetch metadata from etcd with key revision
+    nixl_status_t fetchMetadataFromEtcd(const std::string& agent_name,
+                                        const std::string& metadata_type,
+                                        nixl_blob_t& metadata,
+                                        int64_t& mod_revision) {
         if (!etcd) {
             NIXL_ERROR << "ETCD client not available";
             return NIXL_ERR_NOT_SUPPORTED;
@@ -299,6 +310,7 @@ public:
 
             if (response.is_ok()) {
                 metadata = response.value().as_string();
+                mod_revision = response.value().modified_index();
                 NIXL_DEBUG << "Successfully fetched key: " << metadata_key
                            << " (rev " << response.value().modified_index() << ")";
                 return NIXL_SUCCESS;
@@ -315,47 +327,63 @@ public:
 
     nixl_status_t waitForMetadataFromEtcd(const std::string& metadata_key,
                                           nixl_blob_t& remote_metadata) {
+        if (!etcd) {
+            NIXL_ERROR << "ETCD client not available";
+            return NIXL_ERR_NOT_SUPPORTED;
+        }
+
         try {
 
             // Get current index to watch from
             etcd::Response response = etcd->get(metadata_key);
             int64_t watch_index = response.index();
-            std::promise<nixl_status_t> ret_prom;
-            auto future = ret_prom.get_future();
-            std::atomic<bool> promise_set{false};
 
-            // This lambda assumes lifetime only inside this method
-            auto watcher_callback = [&](etcd::Response response) -> void {
-                if (promise_set.exchange(true)) {
-                    NIXL_DEBUG << "Ignoring subsequent watch event for key: " << metadata_key;
+            auto ret_promise = std::make_shared<std::promise<nixl_status_t>>();
+            auto future = ret_promise->get_future();
+            auto promise_set = std::make_shared<std::atomic<bool>>(false);
+            auto metadata_key_copy = std::make_shared<std::string>(metadata_key);
+            auto remote_metadata_buf = std::make_shared<nixl_blob_t>();
+
+            auto watcher_callback =
+                [ret_promise, promise_set, metadata_key_copy, remote_metadata_buf](etcd::Response response) -> void {
+                if (promise_set->exchange(true)) {
+                    NIXL_DEBUG << "Ignoring subsequent watch event for key: " << *metadata_key_copy;
                     return;
                 }
 
                 if (!response.is_ok()) {
-                    NIXL_ERROR << "Watch failed for key: " << metadata_key << " : "
+                    NIXL_ERROR << "Watch failed for key: " << *metadata_key_copy << " : "
                                << response.error_message();
-                    ret_prom.set_value(NIXL_ERR_BACKEND);
+                    ret_promise->set_value(NIXL_ERR_BACKEND);
                     return;
                 }
                 if (response.action() == "delete") {
-                    NIXL_ERROR << "Watch response: metadata key deleted: " << metadata_key;
-                    ret_prom.set_value(NIXL_ERR_INVALID_PARAM);
+                    NIXL_ERROR << "Watch response: metadata key deleted: " << *metadata_key_copy;
+                    ret_promise->set_value(NIXL_ERR_INVALID_PARAM);
                     return;
                 }
-                remote_metadata = response.value().as_string();
-                NIXL_DEBUG << "Watch response: metadata key fetched: " << metadata_key;
-                ret_prom.set_value(NIXL_SUCCESS);
+                *remote_metadata_buf = response.value().as_string();
+                NIXL_DEBUG << "Watch response: metadata key fetched: " << *metadata_key_copy;
+                ret_promise->set_value(NIXL_SUCCESS);
             };
 
-            auto watcher = etcd::Watcher(*etcd, metadata_key, watch_index, watcher_callback);
+            auto watcher = std::make_unique<etcd::Watcher>(*etcd, *metadata_key_copy, watch_index, watcher_callback);
 
-            auto status = future.wait_for(watchTimeout_);
+            const auto status = future.wait_for(watchTimeout_);
             if (status == std::future_status::timeout) {
                 NIXL_ERROR << "Watch timed out for key: " << metadata_key;
+                watcher->Cancel();
+                promise_set->store(true);
                 return NIXL_ERR_BACKEND;
             }
-            watcher.Cancel();
-            return future.get();
+
+            watcher->Cancel();
+
+            const nixl_status_t ret = future.get();
+            if (ret == NIXL_SUCCESS) {
+                remote_metadata = std::move(*remote_metadata_buf);
+            }
+            return ret;
         }
         catch (const std::exception &e) {
             NIXL_ERROR << "Error watching etcd for key: " << metadata_key << " : " << e.what();
@@ -367,9 +395,23 @@ public:
     nixl_status_t fetchOrWaitForMetadataFromEtcd(const std::string& remote_agent,
                                                  const std::string& metadata_label,
                                                  nixl_blob_t& remote_metadata) {
-        nixl_status_t ret = fetchMetadataFromEtcd(remote_agent, metadata_label, remote_metadata);
+        int64_t metadata_mod_rev = 0;
+        nixl_status_t ret = fetchMetadataFromEtcd(remote_agent, metadata_label, remote_metadata, metadata_mod_rev);
         if (ret == NIXL_SUCCESS) {
+            int64_t agent_prefix_mod_rev = 0;
+            nixl_blob_t unused;
+            nixl_status_t prefix_ret = fetchMetadataFromEtcd(remote_agent, "", unused, agent_prefix_mod_rev);
+            if ((prefix_ret == NIXL_SUCCESS) && (agent_prefix_mod_rev > metadata_mod_rev)) {
+                std::string metadata_key = makeKey(remote_agent, metadata_label);
+                NIXL_DEBUG << "Fetched metadata appears stale (agent_prefix_rev=" << agent_prefix_mod_rev
+                           << " > metadata_rev=" << metadata_mod_rev << "), waiting for update: " << metadata_key;
+                return waitForMetadataFromEtcd(metadata_key, remote_metadata);
+            }
             return NIXL_SUCCESS;
+        }
+        if (ret != NIXL_ERR_NOT_FOUND) {
+            NIXL_ERROR << "Fetch metadata from etcd failed with status: " << ret;
+            return ret;
         }
 
         std::string metadata_key = makeKey(remote_agent, metadata_label);
@@ -380,6 +422,11 @@ public:
 
     // Setup a watcher for an agent's metadata invalidation if it doesn't already exist
     void setupAgentWatcher(const std::string &agent_name) {
+        if (!etcd) {
+            NIXL_ERROR << "ETCD client not available";
+            return;
+        }
+
         if (agentWatchers.find(agent_name) != agentWatchers.end()) {
             return;
         }
