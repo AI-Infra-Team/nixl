@@ -82,6 +82,19 @@ impl Params {
         Self { inner }
     }
 
+    /// Set a backend parameter key/value pair.
+    pub fn set(&mut self, key: &str, value: &str) -> Result<(), NixlError> {
+        let key = CString::new(key)?;
+        let value = CString::new(value)?;
+        let status =
+            unsafe { nixl_capi_params_set(self.inner.as_ptr(), key.as_ptr(), value.as_ptr()) };
+        match status {
+            NIXL_CAPI_SUCCESS => Ok(()),
+            NIXL_CAPI_ERROR_INVALID_PARAM => Err(NixlError::InvalidParam),
+            _ => Err(NixlError::BackendError),
+        }
+    }
+
     /// Returns true if the parameters are empty
     pub fn is_empty(&self) -> Result<bool, NixlError> {
         let mut is_empty = false;

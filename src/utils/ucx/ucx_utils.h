@@ -38,6 +38,8 @@ enum class nixl_ucx_mt_t {
 };
 
 constexpr std::string_view nixl_ucx_err_handling_param_name = "ucx_error_handling_mode";
+constexpr std::string_view nixl_ucx_peer_access_device_param_name =
+    "device_for_peer_access_this";
 
 template<typename Enum>
 [[nodiscard]] constexpr auto enumToInteger(const Enum e) noexcept
@@ -188,7 +190,7 @@ private:
 public:
 
     using req_cb_t = void(void *request);
-    nixlUcxContext(std::vector<std::string> devices,
+    nixlUcxContext(std::vector<std::string> peer_access_devices,
                    size_t req_size,
                    req_cb_t init_cb,
                    req_cb_t fini_cb,

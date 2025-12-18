@@ -747,6 +747,22 @@ nixl_capi_params_is_empty(nixl_capi_params_t params, bool* is_empty)
 }
 
 nixl_capi_status_t
+nixl_capi_params_set(nixl_capi_params_t params, const char* key, const char* value)
+{
+  if (!params || !key || !value) {
+    return NIXL_CAPI_ERROR_INVALID_PARAM;
+  }
+
+  try {
+    params->params[std::string(key)] = std::string(value);
+    return NIXL_CAPI_SUCCESS;
+  }
+  catch (...) {
+    return NIXL_CAPI_ERROR_BACKEND;
+  }
+}
+
+nixl_capi_status_t
 nixl_capi_params_create_iterator(nixl_capi_params_t params, nixl_capi_param_iter_t* iter)
 {
   if (!params || !iter) {

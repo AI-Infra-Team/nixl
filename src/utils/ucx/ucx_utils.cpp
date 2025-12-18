@@ -41,7 +41,8 @@ using namespace std;
 
 [[nodiscard]] nixl_b_params_t
 get_ucx_backend_common_options() {
-    nixl_b_params_t params = {{"ucx_devices", ""}, {"num_workers", "1"}};
+    nixl_b_params_t params = {{std::string(nixl_ucx_peer_access_device_param_name), ""},
+                              {"num_workers", "1"}};
 
     params.emplace(nixl_ucx_err_handling_param_name,
                    ucx_err_mode_to_string(UCP_ERR_HANDLING_MODE_PEER));
@@ -378,7 +379,7 @@ bool nixlUcxMtLevelIsSupported(const nixl_ucx_mt_t mt_type) noexcept
     std::terminate();
 }
 
-nixlUcxContext::nixlUcxContext(std::vector<std::string> devs,
+nixlUcxContext::nixlUcxContext(std::vector<std::string> peer_access_devices,
                                size_t req_size,
                                nixlUcxContext::req_cb_t init_cb,
                                nixlUcxContext::req_cb_t fini_cb,
@@ -422,15 +423,24 @@ nixlUcxContext::nixlUcxContext(std::vector<std::string> devs,
 
     nixl::ucx::config config;
 
-    /* If requested, restrict the set of network devices */
-    if (devs.size()) {
-        /* TODO: check if this is the best way */
-        std::string devs_str;
-        for (const auto &dev : devs) {
-            devs_str += dev + ":1,";
+    /* If requested, restrict which local addresses are advertised to peers.
+     * This does NOT restrict which devices UCX will use locally.
+     */
+    if (!peer_access_devices.empty()) {
+        std::string peer_access_devices_str;
+        for (const auto &dev : peer_access_devices) {
+            if (dev.empty()) {
+                continue;
+            }
+            if (!peer_access_devices_str.empty()) {
+                peer_access_devices_str += ",";
+            }
+            peer_access_devices_str += dev;
         }
-        devs_str.pop_back(); // to remove odd comma after the last device
-        config.modifyAlways ("NET_DEVICES", devs_str.c_str());
+        if (!peer_access_devices_str.empty()) {
+            config.modifyAlways("WORKER_ADDR_NET_DEVICES",
+                                peer_access_devices_str.c_str());
+        }
     }
 
     unsigned major_version, minor_version, release_number;
