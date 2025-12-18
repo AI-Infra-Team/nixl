@@ -173,6 +173,12 @@ nixl_capi_destroy_params(nixl_capi_params_t params)
 }
 
 nixl_capi_status_t
+nixl_capi_params_set(nixl_capi_params_t params, const char* key, const char* value)
+{
+  return nixl_capi_stub_abort();
+}
+
+nixl_capi_status_t
 nixl_capi_create_backend(
     nixl_capi_agent_t agent, const char* plugin_name, nixl_capi_params_t params, nixl_capi_backend_t* backend)
 {

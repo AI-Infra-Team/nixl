@@ -1104,11 +1104,23 @@ nixlUcxEngine::create(const nixlBackendInitParams &init_params) {
 nixlUcxEngine::nixlUcxEngine(const nixlBackendInitParams &init_params)
     : nixlBackendEngine(&init_params),
       sharedWorkerIndex_(1) {
-    std::vector<std::string> devs; /* Empty vector */
+    std::vector<std::string> peer_access_devices;
     nixl_b_params_t *custom_params = init_params.customParams;
 
-    if (custom_params->count("device_list")!=0)
-        devs = str_split((*custom_params)["device_list"], ", ");
+    if (custom_params->count("device_list") != 0) {
+        const std::string err_msg =
+            "UCX backend param 'device_list' is not supported. "
+            "Use 'device_for_peer_access_this' to control which local "
+            "addresses are advertised to peers.";
+        NIXL_ERROR << err_msg;
+        throw std::runtime_error(err_msg);
+    }
+
+    const std::string peer_access_key =
+        std::string(nixl_ucx_peer_access_device_param_name);
+    if (custom_params->count(peer_access_key) != 0) {
+        peer_access_devices = str_split((*custom_params)[peer_access_key], ", ");
+    }
 
     size_t num_workers = nixl_b_params_get(custom_params, "num_workers", 1);
     size_t num_threads = nixl_b_params_get(custom_params, "num_threads", 0);
@@ -1127,7 +1139,7 @@ nixlUcxEngine::nixlUcxEngine(const nixlBackendInitParams &init_params)
         err_handling_mode = ucx_err_mode_from_string(err_handling_mode_it->second);
     }
 
-    uc = std::make_unique<nixlUcxContext>(devs,
+    uc = std::make_unique<nixlUcxContext>(peer_access_devices,
                                           sizeof(nixlUcxIntReq),
                                           _internalRequestInit,
                                           _internalRequestFini,
