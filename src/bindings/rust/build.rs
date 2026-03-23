@@ -194,6 +194,18 @@ fn build_stubs(cc_builder: &mut cc::Build) {
 
     cc_builder.compile("nixl_stubs");
 
+    // The Rust crate expects OUT_DIR/bindings.rs to exist unconditionally (see include!()).
+    // In stub mode, `wrapper.h` is self-contained, so we can still generate bindings without
+    // requiring a full NIXL installation.
+    let out_path = PathBuf::from(env::var("OUT_DIR").unwrap());
+    bindgen::Builder::default()
+        .header("wrapper.h")
+        .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
+        .generate()
+        .expect("Unable to generate stub bindings")
+        .write_to_file(out_path.join("bindings.rs"))
+        .expect("Couldn't write stub bindings!");
+
     // Link against C++ standard library only
     println!("cargo:rustc-link-lib=dylib=stdc++");
 

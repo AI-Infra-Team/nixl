@@ -1372,7 +1372,10 @@ fn test_query_xfer_backend_invalid_request() {
 // Tests for get_xfer_telemetry API
 #[test]
 fn test_get_xfer_telemetry_success() {
-    env::set_var("NIXL_TELEMETRY_ENABLE", "1");
+    // Rust 2024: mutating process environment is `unsafe` due to potential UB with concurrent reads.
+    unsafe {
+        env::set_var("NIXL_TELEMETRY_ENABLE", "1");
+    }
 
     let (agent1, opt_args) = create_agent_with_backend("agent1").expect("Failed to create agent");
     let (agent2, opt_args_remote) = create_agent_with_backend("agent2").expect("Failed to create agent");
@@ -1443,7 +1446,9 @@ fn test_get_xfer_telemetry_success() {
 
 #[test]
 fn test_get_xfer_telemetry_from_request() {
-    env::set_var("NIXL_TELEMETRY_ENABLE", "1");
+    unsafe {
+        env::set_var("NIXL_TELEMETRY_ENABLE", "1");
+    }
 
     let (agent1, opt_args) = create_agent_with_backend("agent1").expect("Failed to create agent");
     let (agent2, opt_args_remote) = create_agent_with_backend("agent2").expect("Failed to create agent");
@@ -1494,7 +1499,9 @@ fn test_get_xfer_telemetry_from_request() {
 
 #[test]
 fn test_get_xfer_telemetry_without_telemetry_enabled() {
-    env::remove_var("NIXL_TELEMETRY_ENABLE");
+    unsafe {
+        env::remove_var("NIXL_TELEMETRY_ENABLE");
+    }
 
     let (agent1, opt_args) = create_agent_with_backend("agent1").expect("Failed to create agent");
     let (agent2, opt_args_remote) = create_agent_with_backend("agent2").expect("Failed to create agent");
@@ -1547,7 +1554,9 @@ fn test_get_xfer_telemetry_without_telemetry_enabled() {
 
 #[test]
 fn test_get_xfer_telemetry_before_posting() {
-    env::set_var("NIXL_TELEMETRY_ENABLE", "1");
+    unsafe {
+        env::set_var("NIXL_TELEMETRY_ENABLE", "1");
+    }
 
     let (agent1, opt_args) = create_agent_with_backend("agent1").expect("Failed to create agent");
     let (agent2, opt_args_remote) = create_agent_with_backend("agent2").expect("Failed to create agent");
